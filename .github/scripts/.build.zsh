@@ -109,6 +109,11 @@ build() {
 
   pushd ${project_root}
 
+  # Forks may omit the upstream release tags used by CMake and DMG packaging.
+  if [[ ${host_os} == macos ]] && ! git describe --tags --match '[0-9]*.[0-9]*.[0-9]*' HEAD >/dev/null 2>&1; then
+    git fetch --no-recurse-submodules --no-tags https://github.com/obsproject/obs-studio.git 'refs/tags/*:refs/tags/*'
+  fi
+
   local -a cmake_args=()
   local -a cmake_build_args=(--build)
   local -a cmake_install_args=(--install)
