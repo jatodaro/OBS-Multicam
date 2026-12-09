@@ -208,6 +208,13 @@ build() {
           rm -rf OBS.app
           mkdir OBS.app
           ditto frontend/${config}/OBS.app OBS.app
+
+          if [[ ${target##*-} == $(uname -m) ]] {
+            log_group "Testing camera session start and retry..."
+            xcrun clang -fobjc-arc -framework Foundation -Wl,-rpath,${PWD}/OBS.app/Contents/Frameworks \
+              ${project_root}/test/osx/camera-session-start.m -o camera-session-test
+            ./camera-session-test ${PWD}/OBS.app/Contents/PlugIns/mac-avcapture.plugin
+          }
         }
       }
       popd

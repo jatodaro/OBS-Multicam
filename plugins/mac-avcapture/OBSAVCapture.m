@@ -111,8 +111,6 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
 {
     AVCaptureSession *session = [[AVCaptureSession alloc] init];
 
-    [session beginConfiguration];
-
     if (!session) {
         if (error) {
             NSDictionary *userInfo = @{NSLocalizedDescriptionKey: @"Failed to create AVCaptureSession"};
@@ -169,6 +167,8 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
         return NO;
     }
 
+    [session beginConfiguration];
+
     if ([session canAddOutput:videoOutput]) {
         [session addOutput:videoOutput];
         [videoOutput setSampleBufferDelegate:self queue:videoQueue];
@@ -196,9 +196,12 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
 
     if (self.deviceInput.device || !device) {
         [self stopCaptureSession];
-        [self.session removeInput:self.deviceInput];
-
-        [self.deviceInput.device unlockForConfiguration];
+        if (self.deviceInput) {
+            [self.session removeInput:self.deviceInput];
+        }
+        if (self.isDeviceLocked) {
+            [self.deviceInput.device unlockForConfiguration];
+        }
         self.deviceInput = nil;
         self.isDeviceLocked = NO;
         self.presetFormat = nil;
@@ -314,7 +317,12 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
 - (void)startCaptureSession
 {
     if (!self.session.running) {
-        [self.session startRunning];
+        @try {
+            [self.session startRunning];
+        } @catch (NSException *exception) {
+            [self AVCaptureLog:LOG_ERROR withFormat:@"Cannot start camera session: %@ (%@)", exception.reason,
+                                                    exception.name];
+        }
     }
 }
 
@@ -517,14 +525,13 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
         }
     }
 
-    [self.session beginConfiguration];
-
-    self.isDeviceLocked = [self.deviceInput.device lockForConfiguration:error];
-
-    if (!self.isDeviceLocked) {
+    if (!self.isDeviceLocked && ![self.deviceInput.device lockForConfiguration:error]) {
         [self AVCaptureLog:LOG_WARNING withFormat:@"Could not lock device for configuration"];
         return NO;
     }
+
+    self.isDeviceLocked = YES;
+    [self.session beginConfiguration];
 
     [self AVCaptureLog:LOG_INFO
             withFormat:@"Capturing '%@' (%@):\n"
@@ -624,19 +631,15 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
     }
 
     if (updateSession) {
-        if (isPresetEnabled) {
-            [self configureSessionWithPreset:presetName withError:error];
-        } else {
-            if (![self configureSession:error]) {
-                obs_source_update_properties(self.captureInfo->source);
-                return NO;
-            }
+        BOOL configured = isPresetEnabled ? [self configureSessionWithPreset:presetName withError:error]
+                                          : [self configureSession:error];
+        if (!configured) {
+            obs_source_update_properties(self.captureInfo->source);
+            return NO;
         }
-
-        __weak OBSAVCapture *weakSelf = self;
-        dispatch_async(self.sessionQueue, ^{
-            [weakSelf startCaptureSession];
-        });
+    }
+    if (self.deviceInput) {
+        [self startCaptureSession];
     }
 
     BOOL isAudioAvailable = [self.deviceInput.device hasMediaType:AVMediaTypeAudio] ||
@@ -1140,7 +1143,15 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
 
 - (void)deviceConnected:(NSNotification *)notification
 {
-    AVCaptureDevice *device = notification.object;
+    dispatch_async(self.sessionQueue, ^{
+        if (self.captureInfo) {
+            [self handleDeviceConnected:notification.object];
+        }
+    });
+}
+
+- (void)handleDeviceConnected:(AVCaptureDevice *)device
+{
 
     if (!device) {
         return;
@@ -1169,9 +1180,7 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
         }
 
         if (success) {
-            dispatch_async(self.sessionQueue, ^{
-                [self startCaptureSession];
-            });
+            [self startCaptureSession];
         } else {
             [self AVCaptureLog:LOG_ERROR withFormat:error.localizedDescription];
         }
@@ -1184,7 +1193,15 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
 
 - (void)deviceDisconnected:(NSNotification *)notification
 {
-    AVCaptureDevice *device = notification.object;
+    dispatch_async(self.sessionQueue, ^{
+        if (self.captureInfo) {
+            [self handleDeviceDisconnected:notification.object];
+        }
+    });
+}
+
+- (void)handleDeviceDisconnected:(AVCaptureDevice *)device
+{
 
     if (!device) {
         return;
@@ -1205,16 +1222,14 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
     [self AVCaptureLog:LOG_INFO
             withFormat:@"Received disconnect event for device '%@' (UUID %@)", device.localizedName, device.uniqueID];
 
-    __weak OBSAVCapture *weakSelf = self;
-    dispatch_async(self.sessionQueue, ^{
-        OBSAVCapture *instance = weakSelf;
-
-        [instance stopCaptureSession];
-        [instance.session removeInput:instance.deviceInput];
-
-        instance.deviceInput = nil;
-        instance = nil;
-    });
+    [self stopCaptureSession];
+    [self.session removeInput:self.deviceInput];
+    if (self.isDeviceLocked) {
+        [self.deviceInput.device unlockForConfiguration];
+        self.isDeviceLocked = NO;
+    }
+    self.deviceInput = nil;
+    self.presetFormat = nil;
 
     obs_source_update_properties(self.captureInfo->source);
 }
