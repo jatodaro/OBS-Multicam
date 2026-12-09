@@ -40,6 +40,7 @@ target_sources(
     frontend-tools.c
     output-timer.cpp
     output-timer.hpp
+    scene-pair-recording.cpp
     tool-helpers.hpp
 )
 

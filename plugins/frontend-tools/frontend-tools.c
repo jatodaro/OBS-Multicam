@@ -12,6 +12,9 @@ void InitCaptions();
 void FreeCaptions();
 #endif
 
+void InitScenePairRecording(void);
+void FreeScenePairRecording(void);
+
 void InitOutputTimer();
 void FreeOutputTimer();
 
@@ -27,6 +30,7 @@ bool obs_module_load(void)
 #endif
 	InitSceneSwitcher();
 	InitOutputTimer();
+	InitScenePairRecording();
 #if defined(ENABLE_SCRIPTING)
 	if (obs_frontend_is_safe_mode_enabled()) {
 		blog(LOG_WARNING, "Scripting is disabled in Safe Mode");
@@ -44,6 +48,7 @@ void obs_module_unload(void)
 #endif
 	FreeSceneSwitcher();
 	FreeOutputTimer();
+	FreeScenePairRecording();
 #if defined(ENABLE_SCRIPTING)
 	if (!obs_frontend_is_safe_mode_enabled())
 		FreeScripts();
